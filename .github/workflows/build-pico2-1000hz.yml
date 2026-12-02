@@ -1,0 +1,77 @@
+name: Build CircuitPython 10.3.2 Pico 2 (1000Hz HID)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-pico2-1000hz:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install ARM toolchain and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git python3 python3-pip python3-venv \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi gettext pkg-config
+
+      - name: Clone CircuitPython 10.3.2
+        run: |
+          git clone --depth 1 --branch 10.3.2 https://github.com/adafruit/circuitpython.git cp
+          cd cp
+          python3 -m pip install --break-system-packages -r requirements-dev.txt || true
+          make fetch-submodules -C ports/raspberrypi BOARD=raspberry_pi_pico2 || git submodule update --init --recursive --depth 1
+
+      - name: Patch USB HID bInterval from 8ms (125Hz) to 1ms (1000Hz)
+        working-directory: cp
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          patched = 0
+          for rel in ("shared-module/usb_hid/__init__.c", "supervisor/shared/usb/usb_desc.c"):
+              p = Path(rel)
+              if not p.is_file():
+                  continue
+              text = p.read_text(encoding="utf-8")
+              orig = text
+              text, n1 = re.subn(r"(\.bInterval\s*=\s*)(?:8|0x08)\b", r"\g<1>1", text)
+              text, n2 = re.subn(
+                  r"(TUD_HID(?:_INOUT)?_DESCRIPTOR\s*\([^;]*?,\s*)(?:8|0x08)(\s*\))",
+                  r"\g<1>1\g<2>",
+                  text,
+                  flags=re.DOTALL,
+              )
+              text, n3 = re.subn(
+                  r"(\b(?:8|0x08)\s*,\s*/[*/][^\n]*bInterval)",
+                  lambda m: re.sub(r"\b(?:8|0x08)\b", "1", m.group(1), count=1),
+                  text,
+              )
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
+                  patched += (n1 + n2 + n3)
+                  print(f"Patched {rel}: field={n1}, macro={n2}, raw={n3}")
+
+          if patched == 0:
+              raise SystemExit("ERROR: Could not locate HID bInterval=8 to patch! Inspect shared-module/usb_hid/__init__.c.")
+          PY
+          git diff
+
+      - name: Build mpy-cross
+        working-directory: cp
+        run: make -C mpy-cross -j$(nproc)
+
+      - name: Build Raspberry Pi Pico 2 UF2
+        working-directory: cp
+        run: |
+          make -C ports/raspberrypi BOARD=raspberry_pi_pico2 -j$(nproc)
+          mkdir -p ../dist
+          cp ports/raspberrypi/build-raspberry_pi_pico2/firmware.uf2 ../dist/circuitpython-10.3.2-pico2-1000hz.uf2
+          sha256sum ../dist/circuitpython-10.3.2-pico2-1000hz.uf2 > ../dist/sha256.txt
+          cat ../dist/sha256.txt
+
+      - name: Upload 1000Hz Pico 2 UF2 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: circuitpython-10.3.2-pico2-1000hz
+          path: dist/
