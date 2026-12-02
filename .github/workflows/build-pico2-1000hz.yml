@@ -7,12 +7,19 @@ jobs:
   build-pico2-1000hz:
     runs-on: ubuntu-24.04
     steps:
-      - name: Install ARM toolchain and build dependencies
+      - name: Install ARM GCC 14.2 toolchain and build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build git python3 python3-pip python3-venv \
-            gcc-arm-none-eabi libnewlib-arm-none-eabi gettext pkg-config
+            gettext pkg-config curl xz-utils
+          curl -fsSL -o arm-gcc.tar.xz \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz"
+          sudo mkdir -p /opt/arm-gcc
+          sudo tar -xf arm-gcc.tar.xz -C /opt/arm-gcc --strip-components=1
+          rm -f arm-gcc.tar.xz
+          echo "/opt/arm-gcc/bin" >> "$GITHUB_PATH"
+          /opt/arm-gcc/bin/arm-none-eabi-gcc --version
 
       - name: Clone CircuitPython 10.3.2
         run: |
